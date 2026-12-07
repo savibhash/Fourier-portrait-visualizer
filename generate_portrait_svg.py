@@ -13,7 +13,9 @@ Pipeline:
 5. Export single-path portrait.svg and realistic photo-shaded portrait_preview.png.
 """
 
+import json
 import math
+import os
 import time
 import cv2
 import numpy as np
@@ -25,6 +27,7 @@ INPUT_IMAGE = "IMG_20250507_124504.jpg"
 OUTPUT_SVG = "portrait.svg"
 OUTPUT_REF = "portrait_ref.png"
 OUTPUT_PREVIEW = "portrait_preview.png"
+OUTPUT_DATA = "portrait_data.json"
 
 NUM_POINTS = 16384
 LLOYD_ITERS = 12
@@ -267,6 +270,70 @@ def solve_fast_tsp_2opt(pts: np.ndarray) -> np.ndarray:
     return pts[np.array(tour, dtype=np.int32)]
 
 
+def resample_closed_loop_np(pts: np.ndarray, target_n: int) -> np.ndarray:
+    """Uniformly resample a closed 2D loop by arc length to `target_n` points."""
+    m = len(pts)
+    closed = np.vstack([pts, pts[0:1]])
+    seg_lens = np.linalg.norm(np.diff(closed, axis=0), axis=1)
+    cum = np.hstack(([0.0], np.cumsum(seg_lens)))
+    total = float(cum[-1]) or 1.0
+    targets = np.linspace(0.0, total, target_n, endpoint=False)
+    xs = np.interp(targets, cum, closed[:, 0])
+    ys = np.interp(targets, cum, closed[:, 1])
+    return np.column_stack([xs, ys])
+
+
+def export_portrait_json(ordered_pts: np.ndarray, ref_rgba: np.ndarray, json_path: str) -> None:
+    """
+    Export compact portrait_data.json (< 600 KB) with normalized coordinates,
+    [r, g, b] colors, and pre-computed amplitude-sorted FFT coefficients for instant startup.
+    """
+    h, w = ref_rgba.shape[:2]
+    pts16 = resample_closed_loop_np(ordered_pts, 16384)
+
+    mn = np.min(pts16, axis=0)
+    mx = np.max(pts16, axis=0)
+    center = 0.5 * (mn + mx)
+    span = float(max(mx - mn)) or 1.0
+    norm16 = (pts16 - center) / span
+
+    # Sample [r, g, b] pixel colors from portrait_ref.png at each point
+    xs_px = np.clip(np.round(pts16[:, 0]).astype(int), 0, w - 1)
+    ys_px = np.clip(np.round(pts16[:, 1]).astype(int), 0, h - 1)
+    rgb_arr = ref_rgba[ys_px, xs_px, :3].reshape(-1).tolist()
+
+    def build_fft_block(norm_pts: np.ndarray, max_terms: int | None = None) -> dict:
+        n = len(norm_pts)
+        z = norm_pts[:, 0] + 1j * norm_pts[:, 1]
+        coeffs = np.fft.fft(z) / n
+        freqs = np.fft.fftfreq(n, d=1.0 / n)
+        amps = np.abs(coeffs)
+        order = np.argsort(amps)[::-1]
+        if max_terms is not None:
+            order = order[:max_terms]
+        return {
+            "n": n,
+            "f": [int(freqs[i]) for i in order],
+            "a": [round(float(amps[i]), 5) for i in order],
+            "p": [round(float(np.angle(coeffs[i])), 5) for i in order],
+        }
+
+    # Full 16,384 FFT + top 4,096 terms for 8,192 mode keeps JSON cleanly under 600 KB
+    norm8 = resample_closed_loop_np(ordered_pts, 8192)
+    norm8 = (norm8 - center) / span
+
+    payload = {
+        "w": int(w),
+        "h": int(h),
+        "rgb": rgb_arr,
+        "fft16": build_fft_block(norm16, max_terms=None),
+        "fft8": build_fft_block(norm8, max_terms=4096),
+    }
+
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, separators=(",", ":"))
+
+
 def save_outputs(ordered_pts: np.ndarray, ref_rgba: np.ndarray) -> None:
     """Save portrait_ref.png, single-path portrait.svg, and gap-free photo-shaded portrait_preview.png."""
     h, w = ref_rgba.shape[:2]
@@ -321,11 +388,13 @@ def main() -> None:
     ordered_pts = solve_fast_tsp_2opt(stipples)
     tsp_elapsed = time.perf_counter() - t_tsp
     save_outputs(ordered_pts, ref_rgba)
+    export_portrait_json(ordered_pts, ref_rgba, OUTPUT_DATA)
+    json_kb = os.path.getsize(OUTPUT_DATA) / 1024.0
     total_elapsed = time.perf_counter() - t0
     print(
         f"Done in {total_elapsed:.2f}s (TSP+2opt: {tsp_elapsed:.2f}s)! "
         f"Saved {OUTPUT_SVG} ({len(ordered_pts)} pts, {ref_rgba.shape[1]}x{ref_rgba.shape[0]}), "
-        f"{OUTPUT_REF}, and {OUTPUT_PREVIEW}.",
+        f"{OUTPUT_REF}, {OUTPUT_PREVIEW}, and {OUTPUT_DATA} ({json_kb:.1f} KB).",
         flush=True,
     )
 
