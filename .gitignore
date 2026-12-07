@@ -1,0 +1,21 @@
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.models/
+
+# Large Manim video renders & temporary media
+media/
+*.mp4
+*.mov
+*.avi
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

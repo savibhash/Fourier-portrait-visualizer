@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive Fourier Epicycles</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: #050508;
+      color: #eee;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    #ui {
+      position: absolute;
+      bottom: 18px;
+      left: 18px;
+      z-index: 10;
+      width: 390px;
+      max-width: calc(100vw - 36px);
+      background: rgba(12, 15, 24, 0.9);
+      padding: 14px 16px;
+      border: 1px solid #2a3450;
+      border-radius: 10px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background 0.15s ease;
+    }
+
+    button:hover {
+      background: #1d4ed8;
+    }
+
+    button.secondary {
+      background: #1e293b;
+      border: 1px solid #334155;
+    }
+
+    button.secondary:hover {
+      background: #334155;
+    }
+
+    button.accent {
+      background: #0f766e;
+    }
+
+    button.accent:hover {
+      background: #0d9488;
+    }
+
+    button.style-btn {
+      background: #3b2f13;
+      border: 1px solid #854d0e;
+      color: #fde047;
+    }
+
+    button.style-btn:hover {
+      background: #4d3d18;
+    }
+
+    select {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .row {
+      margin-top: 9px;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .row label {
+      white-space: nowrap;
+      min-width: 155px;
+      color: #cbd5e1;
+    }
+
+    .row input[type="range"] {
+      flex: 1;
+      accent-color: #3b82f6;
+      cursor: pointer;
+    }
+
+    #status {
+      margin-top: 9px;
+      font-size: 12px;
+      color: #94a3b8;
+      line-height: 1.35;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="ui">
+    <div class="btn-group">
+      <button id="btnPortrait" onclick="loadPortraitSVG()">Trace Portrait</button>
+      <button id="btnPhoto" class="accent" onclick="document.getElementById('photoUpload').click()">Upload Photo (JPG/PNG)</button>
+      <button id="btnUpload" class="secondary" onclick="document.getElementById('svgUpload').click()">Upload SVG</button>
+      <button id="btnDraw" class="secondary" onclick="enableDrawMode()">Draw With Mouse</button>
+      <button id="btnStyle" class="style-btn" onclick="toggleRenderStyle()">Style: True Photo Color</button>
+      <input id="photoUpload" type="file" accept="image/jpeg,image/png,image/webp,image/*" style="display:none" />
+      <input id="svgUpload" type="file" accept=".svg,image/svg+xml" style="display:none" />
+    </div>
+    <div class="row">
+      <label for="resolutionSelect">FFT Points (N):</label>
+      <select id="resolutionSelect" autocomplete="off">
+        <option value="8192">8,192 points</option>
+        <option value="16384" selected>16,384 points (Default)</option>
+        <option value="32768">32,768 points (Ultra HD)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="circlesSlider">Circles Used: <span id="circleCount">16384</span></label>
+      <input id="circlesSlider" type="range" min="5" max="16384" value="16384" autocomplete="off" />
+    </div>
+    <div class="row">
+      <label for="speedSlider">Speed: <span id="speedValue">80</span>x</label>
+      <input id="speedSlider" type="range" min="1" max="250" step="1" value="80" autocomplete="off" />
+    </div>
+    <div class="row">
+      <label for="thicknessSlider">Stroke Fill / Thickness: <span id="thicknessValue">3.2</span>px</label>
+      <input id="thicknessSlider" type="range" min="0.8" max="8.0" step="0.1" value="3.2" autocomplete="off" />
+    </div>
+    <div id="status">Loading portrait.svg...</div>
+  </div>
+  <script src="./sketch.js"></script>
+</body>
+
+</html>
