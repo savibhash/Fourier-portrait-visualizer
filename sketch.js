@@ -221,16 +221,18 @@ function recomputeTrajectoryIFFT(numCircles, autoAdjustThickness = false) {
 }
 
 function getLayout() {
-    const boxX = 20;
-    const boxY = 20;
-    const boxW = constrain(width * 0.27, 220, 340);
-    const boxH = constrain(height * 0.28, 160, 230);
-    const wide = width > 820;
-    const centerX = wide ? boxX + boxW + (width - (boxX + boxW)) * 0.5 : width * 0.5;
-    const centerY = wide ? height * 0.5 : height * 0.52;
+    const boxX = 18;
+    const boxY = 76;
+    const boxW = constrain(width * 0.22, 210, 310);
+    const boxH = constrain(height * 0.25, 148, 210);
+    const wide = width > 960;
+    const leftPad = wide ? boxX + boxW + 24 : 20;
+    const rightPad = wide ? width - 340 : width - 20;
+    const centerX = (leftPad + rightPad) * 0.5;
+    const centerY = height * 0.485;
     const targetSpan = wide
-        ? Math.min(height * 0.84, (width - (boxX + boxW) - 70) * 0.88)
-        : Math.min(height * 0.56, width * 0.82);
+        ? Math.min((height - 178) * 0.90, Math.max(260, (rightPad - leftPad) * 0.88))
+        : Math.min((height - 200) * 0.72, width * 0.78);
     return { boxX, boxY, boxW, boxH, centerX, centerY, targetSpan };
 }
 
@@ -357,7 +359,6 @@ function flattenSVGPathD(dStr) {
     const nextFlag = () => {
         const tok = tokens[idx];
         if (tok && tok.length > 1 && (tok[0] === "0" || tok[0] === "1")) {
-            // Handle compact concatenated SVG arc flags like "01"
             const val = parseInt(tok[0], 10);
             tokens[idx] = tok.slice(1);
             return val;
@@ -474,7 +475,6 @@ function flattenSVGPathD(dStr) {
                 continue;
             }
         } else {
-            // Implicit repeated command after M/m becomes L/l
             if (cmd === "M") cmd = "L";
             else if (cmd === "m") cmd = "l";
         }
@@ -654,32 +654,109 @@ function parseSVGToSingleLoop(svgText) {
     return best.pts;
 }
 
+/* ==================== Studio UI Helpers ==================== */
+
+function showToast(message) {
+    const container = document.getElementById("toastContainer");
+    if (!container) return;
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    toast.innerText = message;
+    container.appendChild(toast);
+
+    requestAnimationFrame(() => toast.classList.add("show"));
+    setTimeout(() => {
+        toast.classList.remove("show");
+        setTimeout(() => toast.remove(), 220);
+    }, 2300);
+}
+
+function setActiveSourceTab(tabId) {
+    ["srcPortrait", "srcPhoto", "srcSVG", "srcDraw"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle("active", id === tabId);
+    });
+}
+
+function syncHarmonicChips(M) {
+    document.querySelectorAll("[data-harmonic]").forEach((btn) => {
+        const val = btn.getAttribute("data-harmonic");
+        const active = (val === "MAX" && M === fftSize) || parseInt(val, 10) === M;
+        btn.classList.toggle("active", active);
+    });
+}
+
+function syncSpeedChips(speedVal) {
+    document.querySelectorAll("[data-speed]").forEach((btn) => {
+        const val = parseInt(btn.getAttribute("data-speed"), 10);
+        btn.classList.toggle("active", val === speedVal);
+    });
+}
+
+function updateTelemetryUI() {
+    const slider = document.getElementById("circlesSlider");
+    const M = slider ? parseInt(slider.value, 10) : fftSize;
+    const telEl = document.getElementById("telemetryText");
+    if (telEl && fftSize > 0) {
+        telEl.innerText = `${M.toLocaleString()} / ${fftSize.toLocaleString()}`;
+    }
+    syncHarmonicChips(M);
+}
+
 function updatePlaybackUI() {
     const btn = document.getElementById("btnPause");
-    if (btn) {
-        if (isPaused) {
-            btn.innerText = isCompleted ? "Resume Loop (Space)" : "Resume (Space)";
-            btn.classList.add("paused");
-        } else {
-            btn.innerText = "Pause (Space)";
-            btn.classList.remove("paused");
-        }
+    const pauseIcon = document.getElementById("pauseIcon");
+    const playIcon = document.getElementById("playIcon");
+    if (btn && pauseIcon && playIcon) {
+        btn.classList.toggle("paused", isPaused);
+        pauseIcon.style.display = isPaused ? "none" : "block";
+        playIcon.style.display = isPaused ? "block" : "none";
     }
-    const epToggle = document.getElementById("showEpicyclesToggle");
-    if (epToggle) {
-        epToggle.checked = showEpicycles;
-    }
+    const epBtn = document.getElementById("btnEpicycles");
+    if (epBtn) epBtn.classList.toggle("active", showEpicycles);
+    const apBtn = document.getElementById("btnAutoPause");
+    if (apBtn) apBtn.classList.toggle("active", autoPauseOnFinish);
 }
 
 function updateProgressUI(pct) {
     const clamped = Math.max(0, Math.min(100, pct));
     if (clamped !== lastProgressPct) {
         lastProgressPct = clamped;
-        const el = document.getElementById("progressText");
-        if (el) {
-            el.innerText = isCompleted ? "100% Complete" : `${clamped}%`;
-        }
+        const textEl = document.getElementById("progressText");
+        const fillEl = document.getElementById("progressFill");
+        if (textEl) textEl.innerText = `${clamped}%`;
+        if (fillEl) fillEl.style.width = `${clamped}%`;
     }
+}
+
+function toggleZenMode() {
+    const btn = document.getElementById("btnZen");
+    if (btn) btn.blur();
+    document.body.classList.toggle("zen-mode");
+}
+
+function toggleInspector() {
+    const drawer = document.getElementById("inspectorDrawer");
+    const btn = document.getElementById("btnInspector");
+    if (!drawer || !btn) return;
+    btn.blur();
+    const isCollapsed = drawer.classList.toggle("collapsed");
+    btn.classList.toggle("active", !isCollapsed);
+}
+
+function toggleEpicycles() {
+    const btn = document.getElementById("btnEpicycles");
+    if (btn) btn.blur();
+    showEpicycles = !showEpicycles;
+    updatePlaybackUI();
+}
+
+function toggleAutoPause() {
+    const btn = document.getElementById("btnAutoPause");
+    if (btn) btn.blur();
+    autoPauseOnFinish = !autoPauseOnFinish;
+    updatePlaybackUI();
+    showToast(autoPauseOnFinish ? "Auto-Pause on Finish: ON" : "Auto-Pause on Finish: OFF");
 }
 
 function togglePause() {
@@ -710,6 +787,34 @@ function restartLoop() {
     updateProgressUI(0);
 }
 
+function applyHarmonicPreset(preset, label) {
+    if (fftSize === 0) return;
+    const M = preset === "MAX" ? fftSize : Math.min(preset, fftSize);
+    const slider = document.getElementById("circlesSlider");
+    if (slider) slider.value = M;
+    document.getElementById("circleCount").innerText = M.toLocaleString();
+
+    recomputeTrajectoryIFFT(M, false);
+    curIdx = 0;
+    isCompleted = false;
+    isPaused = false;
+    showEpicycles = true;
+    lastProgressPct = -1;
+    clearTraceGraphics();
+    updatePlaybackUI();
+    updateTelemetryUI();
+    updateProgressUI(0);
+    showToast(`Harmonics: ${M.toLocaleString()} (${label})`);
+}
+
+function applySpeedPreset(speedVal) {
+    const slider = document.getElementById("speedSlider");
+    if (slider) slider.value = speedVal;
+    document.getElementById("speedValue").innerText = speedVal;
+    syncSpeedChips(speedVal);
+    showToast(`Trace speed: ${speedVal}x`);
+}
+
 function downloadSnapshot() {
     const btn = document.getElementById("btnDownload");
     if (btn) btn.blur();
@@ -718,7 +823,7 @@ function downloadSnapshot() {
     exportCanvas.width = width;
     exportCanvas.height = height;
     const eCtx = exportCanvas.getContext("2d");
-    eCtx.fillStyle = "#050508";
+    eCtx.fillStyle = "#06080d";
     eCtx.fillRect(0, 0, width, height);
 
     if (showEpicycles) {
@@ -731,6 +836,7 @@ function downloadSnapshot() {
     link.download = "fourier-portrait.png";
     link.href = exportCanvas.toDataURL("image/png");
     link.click();
+    showToast("Saved snapshot: fourier-portrait.png");
 }
 
 function runSourceAtResolution(source, targetN, circleTarget = null, autoThickness = true) {
@@ -746,7 +852,6 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
         } else if (targetN === 8192 && data.fft8) {
             loadPrecomputedFFT(data.fft8, targetSpan);
         } else {
-            // For 32768 Ultra HD mode, compute full 16384 IFFT and resample to 32768
             loadPrecomputedFFT(data.fft16, targetSpan);
             recomputeTrajectoryIFFT(data.fft16.n, false);
             const pts16 = new Array(data.fft16.n);
@@ -769,7 +874,7 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
     slider.max = targetN;
     const M = circleTarget !== null ? Math.min(circleTarget, targetN) : targetN;
     slider.value = M;
-    document.getElementById("circleCount").innerText = M;
+    document.getElementById("circleCount").innerText = M.toLocaleString();
 
     recomputeTrajectoryIFFT(M, autoThickness);
     curIdx = 0;
@@ -780,8 +885,9 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
     mode = "FOURIER";
     clearTraceGraphics();
     updatePlaybackUI();
+    updateTelemetryUI();
     updateProgressUI(0);
-    document.getElementById("status").innerText = `${source.label} (${targetN.toLocaleString()} pts)`;
+    document.getElementById("status").innerText = source.label;
 }
 
 /**
@@ -789,6 +895,7 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
  * and falls back to SVG+PNG parsing only if JSON is missing.
  */
 async function loadPortraitSVG() {
+    setActiveSourceTab("srcPortrait");
     const statusEl = document.getElementById("status");
     statusEl.innerText = "Loading portrait...";
     const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
@@ -800,11 +907,12 @@ async function loadPortraitSVG() {
             const colors = Uint8Array.from(data.rgb);
             activeRef = null;
             runSourceAtResolution(
-                { type: "JSON", data, colors, label: "Tracing portrait" },
+                { type: "JSON", data, colors, label: "Portrait (Voronoi TSP)" },
                 targetN,
                 targetN,
                 true
             );
+            showToast(`Loaded portrait (${targetN.toLocaleString()} harmonics)`);
             return;
         }
     } catch (_) {
@@ -827,14 +935,16 @@ async function loadPortraitSVG() {
                 pts,
                 refWidth: activeRef ? activeRef.width : null,
                 refHeight: activeRef ? activeRef.height : null,
-                label: "Tracing portrait.svg",
+                label: "Portrait (portrait.svg)",
             },
             targetN,
             targetN,
             true
         );
+        showToast(`Loaded portrait.svg (${targetN.toLocaleString()} pts)`);
     } catch (err) {
-        statusEl.innerText = `Could not load portrait (${err.message}). Open via Live Server or upload a photo/SVG.`;
+        statusEl.innerText = `Could not load portrait (${err.message})`;
+        showToast("Serve via HTTP or drop a JPG/PNG/SVG file");
     }
 }
 
@@ -1124,15 +1234,20 @@ function repaintTraceToCurrentStep() {
     }
 }
 
-function toggleRenderStyle() {
-    renderStyle = renderStyle === "PHOTO" ? "GOLD" : "PHOTO";
-    const btn = document.getElementById("btnStyle");
-    btn.innerText = renderStyle === "PHOTO" ? "Style: True Photo Color" : "Style: Classic Gold Stipple";
-    if (btn) btn.blur();
+function setRenderStyle(style) {
+    renderStyle = style;
+    const photoBtn = document.getElementById("stylePhotoBtn");
+    const goldBtn = document.getElementById("styleGoldBtn");
+    if (photoBtn) photoBtn.classList.toggle("active", style === "PHOTO");
+    if (goldBtn) {
+        goldBtn.classList.toggle("active", style === "GOLD");
+        goldBtn.classList.toggle("gold", style === "GOLD");
+    }
     repaintTraceToCurrentStep();
 }
 
 function enableDrawMode() {
+    setActiveSourceTab("srcDraw");
     mode = "DRAW";
     userDrawing = [];
     activeRef = null;
@@ -1143,15 +1258,23 @@ function enableDrawMode() {
     clearTraceGraphics();
     updatePlaybackUI();
     updateProgressUI(0);
-    document.getElementById("status").innerText =
-        "Click and drag anywhere on the canvas to draw your own closed curve.";
+    document.getElementById("status").innerText = "Freehand mode — drag on the canvas to draw";
+    showToast("Click and drag anywhere on the canvas to draw");
 }
 
 function isPointerOverUI() {
-    const ui = document.getElementById("ui");
-    if (!ui) return false;
-    const r = ui.getBoundingClientRect();
-    return mouseX >= r.left - 4 && mouseX <= r.right + 4 && mouseY >= r.top - 4 && mouseY <= r.bottom + 4;
+    const panels = document.querySelectorAll(".hud-panel, #zenExitBtn");
+    for (const el of panels) {
+        const style = window.getComputedStyle(el);
+        if (style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none") {
+            continue;
+        }
+        const r = el.getBoundingClientRect();
+        if (mouseX >= r.left - 4 && mouseX <= r.right + 4 && mouseY >= r.top - 4 && mouseY <= r.bottom + 4) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function mousePressed() {
@@ -1173,12 +1296,113 @@ function mouseReleased() {
         precomputedColors = null;
         const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
         runSourceAtResolution(
-            { type: "DRAW", pts: [...userDrawing], label: "Tracing custom drawing" },
+            { type: "DRAW", pts: [...userDrawing], label: "Freehand drawing" },
             targetN,
             targetN,
             true
         );
+        showToast(`Tracing freehand curve (${targetN.toLocaleString()} pts)`);
     }
+}
+
+async function handleImageFile(file) {
+    setActiveSourceTab("srcPhoto");
+    const statusEl = document.getElementById("status");
+    const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
+    statusEl.innerText = `Vectorizing ${file.name}...`;
+    const url = URL.createObjectURL(file);
+    try {
+        const img = await loadImageElement(url);
+        requestAnimationFrame(() => {
+            try {
+                const { loop, refData } = stipplePhotoToSingleLoop(img, targetN);
+                activeRef = refData;
+                precomputedColors = null;
+                runSourceAtResolution(
+                    {
+                        type: "LOOP",
+                        pts: loop,
+                        refWidth: refData.width,
+                        refHeight: refData.height,
+                        label: `Photo: ${file.name}`,
+                    },
+                    targetN,
+                    targetN,
+                    true
+                );
+                showToast(`Vectorized ${file.name} (${targetN.toLocaleString()} pts)`);
+            } catch (err) {
+                statusEl.innerText = `Photo stipple error: ${err.message}`;
+                showToast(`Photo error: ${err.message}`);
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        });
+    } catch (_) {
+        URL.revokeObjectURL(url);
+        statusEl.innerText = "Failed to load selected image.";
+        showToast("Failed to load image file");
+    }
+}
+
+async function handleSVGFile(file) {
+    setActiveSourceTab("srcSVG");
+    try {
+        const svgText = await file.text();
+        const pts = parseSVGToSingleLoop(svgText);
+        activeRef = null;
+        precomputedColors = null;
+        const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
+        runSourceAtResolution(
+            { type: "LOOP", pts, label: `SVG: ${file.name}` },
+            targetN,
+            targetN,
+            true
+        );
+        showToast(`Loaded ${file.name} (${targetN.toLocaleString()} pts)`);
+    } catch (err) {
+        document.getElementById("status").innerText = `SVG error: ${err.message}`;
+        showToast(`SVG error: ${err.message}`);
+    }
+}
+
+function setupDragAndDrop() {
+    const overlay = document.getElementById("dropOverlay");
+    let dragDepth = 0;
+
+    window.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        dragDepth++;
+        if (overlay) overlay.classList.add("active");
+    });
+
+    window.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    });
+
+    window.addEventListener("dragleave", (e) => {
+        e.preventDefault();
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 && overlay) overlay.classList.remove("active");
+    });
+
+    window.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        if (overlay) overlay.classList.remove("active");
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+
+        const name = file.name.toLowerCase();
+        if (name.endsWith(".svg") || file.type === "image/svg+xml") {
+            await handleSVGFile(file);
+        } else if (file.type.startsWith("image/") || /\.(jpe?g|png|webp|bmp|gif)$/i.test(name)) {
+            await handleImageFile(file);
+        } else {
+            showToast("Unsupported file — drop a JPG, PNG, or SVG");
+        }
+    });
 }
 
 function setup() {
@@ -1189,39 +1413,27 @@ function setup() {
     const circlesSlider = document.getElementById("circlesSlider");
     const speedSlider = document.getElementById("speedSlider");
     const thicknessSlider = document.getElementById("thicknessSlider");
-    const autoPauseToggle = document.getElementById("autoPauseToggle");
-    const showEpicyclesToggle = document.getElementById("showEpicyclesToggle");
 
     resSelect.value = "16384";
     circlesSlider.max = 16384;
     circlesSlider.value = 16384;
-    document.getElementById("circleCount").innerText = "16384";
+    document.getElementById("circleCount").innerText = "16,384";
     speedSlider.value = 80;
     document.getElementById("speedValue").innerText = "80";
     thicknessSlider.value = strokeThickness.toFixed(1);
     document.getElementById("thicknessValue").innerText = strokeThickness.toFixed(1);
 
-    autoPauseOnFinish = autoPauseToggle.checked;
-    showEpicycles = showEpicyclesToggle.checked;
-
-    autoPauseToggle.addEventListener("change", (e) => {
-        autoPauseOnFinish = e.target.checked;
-    });
-
-    showEpicyclesToggle.addEventListener("change", (e) => {
-        showEpicycles = e.target.checked;
-    });
-
     resSelect.addEventListener("change", (e) => {
         const targetN = parseInt(e.target.value, 10) || 16384;
         if (activeSource) {
             runSourceAtResolution(activeSource, targetN, targetN, true);
+            showToast(`FFT resolution set to ${targetN.toLocaleString()} pts`);
         }
     });
 
     circlesSlider.addEventListener("input", (e) => {
         const val = parseInt(e.target.value, 10);
-        document.getElementById("circleCount").innerText = val;
+        document.getElementById("circleCount").innerText = val.toLocaleString();
         if (fftSize > 0) {
             recomputeTrajectoryIFFT(val, false);
             curIdx = 0;
@@ -1231,12 +1443,15 @@ function setup() {
             lastProgressPct = -1;
             clearTraceGraphics();
             updatePlaybackUI();
+            updateTelemetryUI();
             updateProgressUI(0);
         }
     });
 
     speedSlider.addEventListener("input", (e) => {
-        document.getElementById("speedValue").innerText = parseInt(e.target.value, 10);
+        const val = parseInt(e.target.value, 10);
+        document.getElementById("speedValue").innerText = val;
+        syncSpeedChips(val);
     });
 
     thicknessSlider.addEventListener("input", (e) => {
@@ -1248,65 +1463,15 @@ function setup() {
     document.getElementById("svgUpload").addEventListener("change", async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        try {
-            const svgText = await file.text();
-            const pts = parseSVGToSingleLoop(svgText);
-            activeRef = null;
-            precomputedColors = null;
-            const targetN = parseInt(resSelect.value, 10) || 16384;
-            runSourceAtResolution(
-                { type: "LOOP", pts, label: `Tracing ${file.name}` },
-                targetN,
-                targetN,
-                true
-            );
-        } catch (err) {
-            document.getElementById("status").innerText = `SVG upload error: ${err.message}`;
-        } finally {
-            e.target.value = "";
-        }
+        await handleSVGFile(file);
+        e.target.value = "";
     });
 
-    document.getElementById("photoUpload").addEventListener("change", (e) => {
+    document.getElementById("photoUpload").addEventListener("change", async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        const statusEl = document.getElementById("status");
-        const targetN = parseInt(resSelect.value, 10) || 16384;
-        statusEl.innerText = `Stippling ${file.name} (${targetN.toLocaleString()} pts)...`;
-        const url = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = () => {
-            requestAnimationFrame(() => {
-                try {
-                    const { loop, refData } = stipplePhotoToSingleLoop(img, targetN);
-                    activeRef = refData;
-                    precomputedColors = null;
-                    runSourceAtResolution(
-                        {
-                            type: "LOOP",
-                            pts: loop,
-                            refWidth: refData.width,
-                            refHeight: refData.height,
-                            label: `Tracing photo: ${file.name}`,
-                        },
-                        targetN,
-                        targetN,
-                        true
-                    );
-                } catch (err) {
-                    statusEl.innerText = `Photo stipple error: ${err.message}`;
-                } finally {
-                    URL.revokeObjectURL(url);
-                    e.target.value = "";
-                }
-            });
-        };
-        img.onerror = () => {
-            URL.revokeObjectURL(url);
-            e.target.value = "";
-            statusEl.innerText = "Failed to load selected image.";
-        };
-        img.src = url;
+        await handleImageFile(file);
+        e.target.value = "";
     });
 
     window.addEventListener("keydown", (e) => {
@@ -1323,9 +1488,14 @@ function setup() {
         } else if (e.key === "r" || e.key === "R") {
             e.preventDefault();
             restartLoop();
+        } else if (e.key === "h" || e.key === "H") {
+            e.preventDefault();
+            toggleZenMode();
         }
     });
 
+    setupDragAndDrop();
+    updatePlaybackUI();
     loadPortraitSVG();
 }
 
@@ -1491,10 +1661,10 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
     ctx.rect(boxX, boxY, boxW, boxH);
     ctx.clip();
 
-    ctx.fillStyle = "#080a12";
+    ctx.fillStyle = "#080b12";
     ctx.fillRect(boxX, boxY, boxW, boxH);
 
-    ctx.strokeStyle = "rgba(51, 65, 85, 0.35)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(boxCenterX, boxY);
@@ -1536,20 +1706,20 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
 
     ctx.restore();
 
-    ctx.strokeStyle = "#60a5fa";
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+    ctx.lineWidth = 1.6;
     ctx.strokeRect(boxX, boxY, boxW, boxH);
 
-    ctx.fillStyle = "#60a5fa";
-    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillStyle = "#38bdf8";
+    ctx.font = "700 10.5px 'JetBrains Mono', monospace";
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillText(`${ZOOM_FACTOR}x ZOOM`, boxX + 8, boxY + 7);
+    ctx.fillText(`${ZOOM_FACTOR}x ZOOM`, boxX + 9, boxY + 8);
 }
 
 function draw() {
     const ctx = drawingContext;
-    ctx.fillStyle = "#050508";
+    ctx.fillStyle = "#06080d";
     ctx.fillRect(0, 0, width, height);
 
     const layout = getLayout();
@@ -1589,6 +1759,7 @@ function draw() {
                     showEpicycles = false;
                     updatePlaybackUI();
                     updateProgressUI(100);
+                    showToast("100% Complete — Portrait Ready");
                     break;
                 } else {
                     curIdx = 0;
@@ -1651,8 +1822,8 @@ function draw() {
 
     const tw = boxW / ZOOM_FACTOR;
     const th = boxH / ZOOM_FACTOR;
-    ctx.strokeStyle = "#60a5fa";
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.75)";
+    ctx.lineWidth = 1.3;
     ctx.strokeRect(centerX + curTipX - tw / 2, centerY + curTipY - th / 2, tw, th);
 
     drawZoomInset(ctx, layout, activeCount, curTipX, curTipY);

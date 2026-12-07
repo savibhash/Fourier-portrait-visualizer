@@ -4,227 +4,873 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Interactive Fourier Epicycles</title>
+  <title>Fourier Epicycles Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
   <style>
+    :root {
+      --bg-obsidian: #06080d;
+      --glass-bg: rgba(13, 17, 28, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.09);
+      --glass-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #64748b;
+      --accent-cyan: #38bdf8;
+      --accent-gold: #facc15;
+      --accent-emerald: #10b981;
+    }
+
     * {
       box-sizing: border-box;
     }
 
+    html,
     body {
       margin: 0;
-      background: #050508;
-      color: #eee;
-      font-family: system-ui, -apple-system, sans-serif;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-obsidian);
+      color: var(--text-primary);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
       overflow: hidden;
+      -webkit-font-smoothing: antialiased;
     }
 
-    #ui {
-      position: absolute;
-      bottom: 18px;
-      left: 18px;
-      z-index: 10;
-      width: 405px;
-      max-width: calc(100vw - 36px);
-      background: rgba(12, 15, 24, 0.9);
-      padding: 14px 16px;
-      border: 1px solid #2a3450;
-      border-radius: 10px;
-      backdrop-filter: blur(8px);
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
     }
 
-    .btn-group {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow);
     }
 
-    button {
-      background: #2563eb;
-      color: #fff;
-      border: none;
-      padding: 7px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      transition: background 0.15s ease;
-    }
-
-    button:hover {
-      background: #1d4ed8;
-    }
-
-    button.secondary {
-      background: #1e293b;
-      border: 1px solid #334155;
-    }
-
-    button.secondary:hover {
-      background: #334155;
-    }
-
-    button.accent {
-      background: #0f766e;
-    }
-
-    button.accent:hover {
-      background: #0d9488;
-    }
-
-    button.style-btn {
-      background: #3b2f13;
-      border: 1px solid #854d0e;
-      color: #fde047;
-    }
-
-    button.style-btn:hover {
-      background: #4d3d18;
-    }
-
-    button.playback-btn {
-      background: #7c3aed;
-    }
-
-    button.playback-btn:hover {
-      background: #6d28d9;
-    }
-
-    button.playback-btn.paused {
-      background: #16a34a;
-    }
-
-    button.playback-btn.paused:hover {
-      background: #15803d;
-    }
-
-    select {
-      background: #1e293b;
-      color: #f8fafc;
-      border: 1px solid #334155;
-      border-radius: 6px;
-      padding: 4px 8px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .row {
-      margin-top: 9px;
-      font-size: 12.5px;
+    /* Top Floating Navigation Pill */
+    #topNav {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      height: 50px;
+      z-index: 30;
+      border-radius: 14px;
+      padding: 0 12px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
+      transition: opacity 0.25s ease, transform 0.25s ease;
     }
 
-    .row label {
-      white-space: nowrap;
-      min-width: 155px;
-      color: #cbd5e1;
-    }
-
-    .row input[type="range"] {
-      flex: 1;
-      accent-color: #3b82f6;
-      cursor: pointer;
-    }
-
-    .toggles-row {
-      margin-top: 9px;
+    .brand {
       display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-      font-size: 12px;
-      color: #cbd5e1;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
     }
 
-    .toggle-label {
+    .status-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--accent-gold);
+      box-shadow: 0 0 12px rgba(250, 204, 21, 0.85), 0 0 4px rgba(56, 189, 248, 0.65);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+
+    .formula-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #cbd5e1;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .segmented-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(6, 8, 13, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      padding: 3px;
+      border-radius: 10px;
+    }
+
+    .seg-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      background: transparent;
+      color: var(--text-secondary);
+      border: none;
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
-      user-select: none;
+      white-space: nowrap;
+      transition: all 0.16s ease;
     }
 
-    .toggle-label input[type="checkbox"] {
-      accent-color: #3b82f6;
+    .seg-btn:hover {
+      color: var(--text-primary);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .seg-btn.active {
+      color: #0b1120;
+      background: linear-gradient(135deg, #fde047 0%, #38bdf8 100%);
+      box-shadow: 0 2px 10px rgba(56, 189, 248, 0.25);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-primary);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
       cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.16s ease;
+    }
+
+    .icon-pill-btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.16);
+    }
+
+    .icon-pill-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+    }
+
+    /* Zen Mode Floating Pill */
+    #zenExitBtn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 40;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 13px;
+      border-radius: 999px;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    #zenExitBtn:hover {
+      transform: translateY(-1px);
+      background: rgba(20, 26, 42, 0.85);
+    }
+
+    /* Right-Side Studio Inspector Drawer */
+    #inspectorDrawer {
+      position: fixed;
+      top: 76px;
+      right: 16px;
+      width: 312px;
+      max-height: calc(100vh - 170px);
+      overflow-y: auto;
+      z-index: 25;
+      border-radius: 14px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+
+    #inspectorDrawer::-webkit-scrollbar {
+      width: 5px;
+    }
+
+    #inspectorDrawer::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.12);
+      border-radius: 999px;
+    }
+
+    #inspectorDrawer.collapsed {
+      transform: translateX(calc(100% + 28px));
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .section-card {
+      background: rgba(6, 8, 13, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 10px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .style-segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      background: rgba(255, 255, 255, 0.04);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .style-opt {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .style-opt:hover {
+      color: var(--text-primary);
+    }
+
+    .style-opt.active {
+      background: rgba(56, 189, 248, 0.16);
+      color: #e0f2fe;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .style-opt.active.gold {
+      background: rgba(250, 204, 21, 0.16);
+      color: #fef08a;
+      border: 1px solid rgba(250, 204, 21, 0.4);
+    }
+
+    .control-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .control-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+
+    .value-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.22);
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+
+    select.studio-select {
+      width: 100%;
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--text-primary);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      outline: none;
+    }
+
+    select.studio-select:focus {
+      border-color: var(--accent-cyan);
+    }
+
+    /* Custom Range Sliders */
+    input[type="range"].studio-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"].studio-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
       width: 14px;
       height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid var(--accent-cyan);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+      transition: transform 0.12s ease;
     }
 
-    #status-bar {
-      margin-top: 9px;
-      font-size: 12px;
-      color: #94a3b8;
-      line-height: 1.35;
+    input[type="range"].studio-range::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    input[type="range"].studio-range::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f8fafc;
+      border: 2px solid var(--accent-cyan);
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+    }
+
+    .preset-chips {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+    }
+
+    .chip-btn {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text-secondary);
+      border-radius: 7px;
+      padding: 5px 4px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      line-height: 1.2;
+    }
+
+    .chip-btn span.sub {
+      font-family: 'Inter', sans-serif;
+      font-size: 9px;
+      font-weight: 500;
+      color: var(--text-muted);
+      margin-top: 1px;
+    }
+
+    .chip-btn:hover {
+      background: rgba(255, 255, 255, 0.09);
+      color: var(--text-primary);
+    }
+
+    .chip-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #e0f2fe;
+    }
+
+    .chip-btn.active span.sub {
+      color: #7dd3fc;
+    }
+
+    /* Bottom Floating Playback Dock */
+    #playbackDock {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(760px, calc(100vw - 32px));
+      z-index: 30;
+      border-radius: 16px;
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+
+    .play-circle-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      border: none;
+      background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+
+    .play-circle-btn:hover {
+      transform: scale(1.06);
+      filter: brightness(1.08);
+    }
+
+    .play-circle-btn.paused {
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      box-shadow: 0 6px 18px rgba(16, 185, 129, 0.4);
+    }
+
+    .dock-icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+
+    .dock-icon-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .progress-cluster {
+      flex: 1;
+      min-width: 140px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .telemetry-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      font-size: 11px;
+    }
+
+    #status {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .telemetry-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      white-space: nowrap;
+    }
+
+    #telemetryText {
+      color: var(--text-muted);
+      font-size: 10.5px;
     }
 
     #progressText {
+      color: var(--accent-gold);
       font-weight: 700;
-      color: #60a5fa;
+      font-size: 11px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    #progressFill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #38bdf8 0%, #facc15 100%);
+      transition: width 0.08s linear;
+    }
+
+    .dock-toggles {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .pill-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
       white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .pill-toggle:hover {
+      color: var(--text-primary);
+      background: rgba(255, 255, 255, 0.09);
+    }
+
+    .pill-toggle.active {
+      background: rgba(56, 189, 248, 0.15);
+      border-color: rgba(56, 189, 248, 0.42);
+      color: #e0f2fe;
+    }
+
+    .pill-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .pill-toggle.active .pill-dot {
+      background: var(--accent-cyan);
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+    }
+
+    /* Hidden state in Zen Mode */
+    body.zen-mode #topNav,
+    body.zen-mode #inspectorDrawer,
+    body.zen-mode #playbackDock {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    body.zen-mode #topNav {
+      transform: translateY(-16px);
+    }
+
+    body.zen-mode #playbackDock {
+      transform: translate(-50%, 16px);
+    }
+
+    body.zen-mode #zenExitBtn {
+      display: inline-flex;
+    }
+
+    /* Toast Notifications */
+    #toastContainer {
+      position: fixed;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .toast {
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f8fafc;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(14px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(-8px);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Full-Window Drag-and-Drop Overlay */
+    #dropOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(6, 8, 13, 0.78);
+      backdrop-filter: blur(14px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+
+    #dropOverlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .drop-card {
+      padding: 36px 48px;
+      border-radius: 20px;
+      border: 2px dashed rgba(56, 189, 248, 0.65);
+      background: rgba(13, 17, 28, 0.85);
+      text-align: center;
+      max-width: 460px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+
+    .drop-card h2 {
+      margin: 12px 0 6px;
+      font-size: 17px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+
+    .drop-card p {
+      margin: 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .formula-badge,
+      #telemetryText {
+        display: none;
+      }
+      #inspectorDrawer {
+        width: 280px;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .brand-title {
+        display: none;
+      }
+      .seg-btn {
+        padding: 5px 8px;
+        font-size: 11px;
+      }
+      .dock-toggles {
+        display: none;
+      }
     }
   </style>
 </head>
 
 <body>
-  <div id="ui">
-    <div class="btn-group">
-      <button id="btnPortrait" onclick="loadPortraitSVG()">Trace Portrait</button>
-      <button id="btnPhoto" class="accent" onclick="document.getElementById('photoUpload').click()">Upload Photo (JPG/PNG)</button>
-      <button id="btnUpload" class="secondary" onclick="document.getElementById('svgUpload').click()">Upload SVG</button>
-      <button id="btnDraw" class="secondary" onclick="enableDrawMode()">Draw With Mouse</button>
+  <!-- Top Floating Navigation Pill -->
+  <header id="topNav" class="glass hud-panel">
+    <div class="brand">
+      <span class="status-dot"></span>
+      <span class="brand-title">Fourier Epicycles</span>
+      <span class="formula-badge">z(t) = Σ cₖ e^(i·2πkt)</span>
     </div>
-    <div class="btn-group" style="margin-top: 7px;">
-      <button id="btnPause" class="playback-btn" onclick="togglePause()">Pause (Space)</button>
-      <button id="btnRestart" class="secondary" onclick="restartLoop()">Restart (R)</button>
-      <button id="btnStyle" class="style-btn" onclick="toggleRenderStyle()">Style: True Photo Color</button>
-      <button id="btnDownload" class="secondary" onclick="downloadSnapshot()">Download PNG</button>
-      <input id="photoUpload" type="file" accept="image/jpeg,image/png,image/webp,image/*" style="display:none" />
-      <input id="svgUpload" type="file" accept=".svg,image/svg+xml" style="display:none" />
+
+    <nav class="segmented-nav" aria-label="Source Mode">
+      <button id="srcPortrait" class="seg-btn active" onclick="loadPortraitSVG()" title="Load Default Portrait">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
+        Portrait
+      </button>
+      <button id="srcPhoto" class="seg-btn" onclick="document.getElementById('photoUpload').click()" title="Vectorize JPG/PNG Photo">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+        Upload Photo
+      </button>
+      <button id="srcSVG" class="seg-btn" onclick="document.getElementById('svgUpload').click()" title="Load Custom SVG">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Upload SVG
+      </button>
+      <button id="srcDraw" class="seg-btn" onclick="enableDrawMode()" title="Draw Freehand Loop">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        Draw Freehand
+      </button>
+    </nav>
+
+    <div class="nav-actions">
+      <button id="btnInspector" class="icon-pill-btn active" onclick="toggleInspector()" title="Toggle Studio Inspector">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+        Inspector
+      </button>
+      <button id="btnZen" class="icon-pill-btn" onclick="toggleZenMode()" title="Zen Mode (H)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+        Zen (H)
+      </button>
     </div>
-    <div class="toggles-row">
-      <label class="toggle-label">
-        <input id="autoPauseToggle" type="checkbox" checked autocomplete="off" />
-        Auto-Pause on Finish
-      </label>
-      <label class="toggle-label">
-        <input id="showEpicyclesToggle" type="checkbox" checked autocomplete="off" />
-        Show Epicycles
-      </label>
+
+    <input id="photoUpload" type="file" accept="image/jpeg,image/png,image/webp,image/*" style="display:none" />
+    <input id="svgUpload" type="file" accept=".svg,image/svg+xml" style="display:none" />
+  </header>
+
+  <!-- Zen Mode Restore Pill -->
+  <button id="zenExitBtn" class="glass" onclick="toggleZenMode()">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+    Show UI (H)
+  </button>
+
+  <!-- Toast Notification Stack -->
+  <div id="toastContainer"></div>
+
+  <!-- Collapsible Right-Side Studio Inspector Drawer -->
+  <aside id="inspectorDrawer" class="glass hud-panel">
+    <!-- Appearance -->
+    <div class="section-card">
+      <div class="section-title">Appearance</div>
+      <div class="style-segmented">
+        <button id="stylePhotoBtn" class="style-opt active" onclick="setRenderStyle('PHOTO')">True Photo Color</button>
+        <button id="styleGoldBtn" class="style-opt" onclick="setRenderStyle('GOLD')">Classic Gold Stipple</button>
+      </div>
+      <div class="control-group">
+        <div class="control-header">
+          <span>Stroke Thickness</span>
+          <span class="value-badge"><span id="thicknessValue">3.2</span>px</span>
+        </div>
+        <input id="thicknessSlider" class="studio-range" type="range" min="0.8" max="8.0" step="0.1" value="3.2" autocomplete="off" />
+      </div>
     </div>
-    <div class="row">
-      <label for="resolutionSelect">FFT Points (N):</label>
-      <select id="resolutionSelect" autocomplete="off">
-        <option value="8192">8,192 points</option>
-        <option value="16384" selected>16,384 points (Default)</option>
-        <option value="32768">32,768 points (Ultra HD)</option>
-      </select>
+
+    <!-- Harmonics & Precision -->
+    <div class="section-card">
+      <div class="section-title">Harmonics &amp; Precision</div>
+      <div class="control-group">
+        <div class="control-header">
+          <span>FFT Resolution (N)</span>
+        </div>
+        <select id="resolutionSelect" class="studio-select" autocomplete="off">
+          <option value="8192">8,192 points</option>
+          <option value="16384" selected>16,384 points (Default)</option>
+          <option value="32768">32,768 points (Ultra HD)</option>
+        </select>
+      </div>
+      <div class="control-group">
+        <div class="control-header">
+          <span>Circles Used (M)</span>
+          <span class="value-badge" id="circleCount">16,384</span>
+        </div>
+        <input id="circlesSlider" class="studio-range" type="range" min="5" max="16384" value="16384" autocomplete="off" />
+      </div>
+      <div class="preset-chips">
+        <button class="chip-btn" data-harmonic="32" onclick="applyHarmonicPreset(32, 'Rough')">32<span class="sub">Rough</span></button>
+        <button class="chip-btn" data-harmonic="512" onclick="applyHarmonicPreset(512, 'Sketch')">512<span class="sub">Sketch</span></button>
+        <button class="chip-btn" data-harmonic="4096" onclick="applyHarmonicPreset(4096, 'Detailed')">4096<span class="sub">Detail</span></button>
+        <button class="chip-btn active" data-harmonic="MAX" onclick="applyHarmonicPreset('MAX', 'Max')">Max<span class="sub">Photo</span></button>
+      </div>
     </div>
-    <div class="row">
-      <label for="circlesSlider">Circles Used: <span id="circleCount">16384</span></label>
-      <input id="circlesSlider" type="range" min="5" max="16384" value="16384" autocomplete="off" />
+
+    <!-- Playback Speed -->
+    <div class="section-card">
+      <div class="section-title">Playback Speed</div>
+      <div class="control-group">
+        <div class="control-header">
+          <span>Trace Rate</span>
+          <span class="value-badge"><span id="speedValue">80</span>x</span>
+        </div>
+        <input id="speedSlider" class="studio-range" type="range" min="1" max="250" step="1" value="80" autocomplete="off" />
+      </div>
+      <div class="preset-chips">
+        <button class="chip-btn" data-speed="1" onclick="applySpeedPreset(1)">1x<span class="sub">Slow</span></button>
+        <button class="chip-btn" data-speed="25" onclick="applySpeedPreset(25)">25x<span class="sub">Smooth</span></button>
+        <button class="chip-btn" data-speed="100" onclick="applySpeedPreset(100)">100x<span class="sub">Fast</span></button>
+        <button class="chip-btn" data-speed="250" onclick="applySpeedPreset(250)">250x<span class="sub">Turbo</span></button>
+      </div>
     </div>
-    <div class="row">
-      <label for="speedSlider">Speed: <span id="speedValue">80</span>x</label>
-      <input id="speedSlider" type="range" min="1" max="250" step="1" value="80" autocomplete="off" />
+  </aside>
+
+  <!-- Bottom Floating Playback Dock -->
+  <footer id="playbackDock" class="glass hud-panel">
+    <button id="btnPause" class="play-circle-btn" onclick="togglePause()" title="Play / Pause (Space)" aria-label="Pause or Resume">
+      <svg id="pauseIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+      <svg id="playIcon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none; margin-left:2px;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+    </button>
+
+    <button id="btnRestart" class="dock-icon-btn" onclick="restartLoop()" title="Restart (R)" aria-label="Restart Loop">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+    </button>
+
+    <div class="progress-cluster">
+      <div class="telemetry-row">
+        <span id="status">Loading portrait...</span>
+        <div class="telemetry-right">
+          <span id="telemetryText" class="mono">16,384 / 16,384</span>
+          <span id="progressText" class="mono">0%</span>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill"></div>
+      </div>
     </div>
-    <div class="row">
-      <label for="thicknessSlider">Stroke Fill / Thickness: <span id="thicknessValue">3.2</span>px</label>
-      <input id="thicknessSlider" type="range" min="0.8" max="8.0" step="0.1" value="3.2" autocomplete="off" />
+
+    <div class="dock-toggles">
+      <button id="btnEpicycles" class="pill-toggle active" onclick="toggleEpicycles()" title="Show/Hide Epicycles &amp; Zoom Lens">
+        <span class="pill-dot"></span>Epicycles
+      </button>
+      <button id="btnAutoPause" class="pill-toggle active" onclick="toggleAutoPause()" title="Auto-Pause When Tracing Finishes">
+        <span class="pill-dot"></span>Auto-Pause
+      </button>
     </div>
-    <div id="status-bar">
-      <span id="status">Loading portrait.svg...</span>
-      <span id="progressText">0%</span>
+
+    <button id="btnDownload" class="dock-icon-btn" onclick="downloadSnapshot()" title="Save Snapshot (PNG)" aria-label="Save Snapshot PNG">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+    </button>
+  </footer>
+
+  <!-- Full-Window Drag-and-Drop Overlay -->
+  <div id="dropOverlay">
+    <div class="drop-card">
+      <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      <h2>Drop any JPG, PNG, or SVG</h2>
+      <p>Vectorize and trace immediately with Fourier Epicycles</p>
     </div>
   </div>
+
   <script src="./sketch.js"></script>
 </body>
 
