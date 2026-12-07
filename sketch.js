@@ -16,14 +16,15 @@ let tipY = new Float64Array(0);
 let curIdx = 0;
 
 let userDrawing = [];
-let activeSource = null; // { type: "LOOP"|"DRAW", pts, refWidth?, refHeight?, label }
-let activeRef = null;    // { width, height, rgba: Uint8ClampedArray }
+let activeSource = null;      // { type: "JSON"|"LOOP"|"DRAW", ... }
+let activeRef = null;         // { width, height, rgba: Uint8ClampedArray }
+let precomputedColors = null; // Uint8Array [r0,g0,b0,...] for 16384 points from portrait_data.json
 let layoutScale = 1.0;
 let refCenterX = 0;
 let refCenterY = 0;
 
-let mode = "FOURIER";        // "DRAW" or "FOURIER"
-let renderStyle = "PHOTO";   // "PHOTO" or "GOLD"
+let mode = "FOURIER";         // "DRAW" or "FOURIER"
+let renderStyle = "PHOTO";    // "PHOTO" or "GOLD"
 let strokeThickness = 3.2;
 
 // Playback & inspection state
@@ -121,7 +122,6 @@ function computeFFT(points) {
 
     radix2FFT(rawRe, rawIm, false);
 
-    // Sort frequency bins descending by amplitude
     const indices = new Int32Array(N);
     const amps = new Float64Array(N);
     for (let k = 0; k < N; k++) {
@@ -144,13 +144,52 @@ function computeFFT(points) {
 }
 
 /**
+ * Load precomputed, amplitude-sorted FFT coefficients directly from portrait_data.json
+ * without running a startup FFT.
+ */
+function loadPrecomputedFFT(fftBlock, targetSpan) {
+    const N = fftBlock.n;
+    const f = fftBlock.f;
+    const a = fftBlock.a;
+    const p = fftBlock.p;
+    const count = f.length;
+
+    fftSize = N;
+    rawRe = new Float64Array(N);
+    rawIm = new Float64Array(N);
+    ifftRe = new Float64Array(N);
+    ifftIm = new Float64Array(N);
+
+    sortedBin = new Int32Array(count);
+    sortedFreq = new Float64Array(count);
+    sortedAmp = new Float64Array(count);
+    sortedPhase = new Float64Array(count);
+
+    for (let i = 0; i < count; i++) {
+        const freq = f[i];
+        const amp = a[i] * targetSpan;
+        const phase = p[i];
+        const bin = freq >= 0 ? freq : N + freq;
+
+        rawRe[bin] = amp * Math.cos(phase);
+        rawIm[bin] = amp * Math.sin(phase);
+
+        sortedBin[i] = bin;
+        sortedFreq[i] = freq;
+        sortedAmp[i] = amp;
+        sortedPhase[i] = phase;
+    }
+}
+
+/**
  * Keep only the top M highest-amplitude Fourier coefficients and run ONE Radix-2 IFFT
- * (~2-3ms) to precompute the exact (tipX[n], tipY[n]) trajectory for all N steps.
+ * (~2ms) to precompute the exact (tipX[n], tipY[n]) trajectory for all N steps.
  */
 function recomputeTrajectoryIFFT(numCircles, autoAdjustThickness = false) {
     const N = fftSize;
     if (N === 0) return;
-    const M = Math.max(1, Math.min(numCircles, N));
+    const avail = sortedBin.length;
+    const M = Math.max(1, Math.min(numCircles, avail));
 
     ifftRe.fill(0);
     ifftIm.fill(0);
@@ -195,27 +234,37 @@ function getLayout() {
     return { boxX, boxY, boxW, boxH, centerX, centerY, targetSpan };
 }
 
+/**
+ * Resample a closed polyline by arc length using a cumulative arc-length table
+ * and binary search (O(N log V)).
+ */
 function resampleClosedLoop(points, targetCount) {
     const M = points.length;
     if (M === 0) return [];
+    if (M === 1) return Array.from({ length: targetCount }, () => ({ x: points[0].x, y: points[0].y }));
+
     const cum = new Float64Array(M + 1);
     for (let i = 0; i < M; i++) {
         const p0 = points[i];
-        const p1 = points[(i + 1) % M];
+        const p1 = points[i + 1 < M ? i + 1 : 0];
         cum[i + 1] = cum[i] + Math.hypot(p1.x - p0.x, p1.y - p0.y);
     }
     const total = cum[M] || 1;
     const out = new Array(targetCount);
-    let seg = 0;
+
     for (let k = 0; k < targetCount; k++) {
         const target = (k / targetCount) * total;
-        while (seg < M - 1 && cum[seg + 1] < target) {
-            seg++;
+        let lo = 0;
+        let hi = M - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (cum[mid] <= target) lo = mid;
+            else hi = mid - 1;
         }
-        const segLen = cum[seg + 1] - cum[seg];
-        const t = segLen > 1e-6 ? (target - cum[seg]) / segLen : 0;
-        const p0 = points[seg];
-        const p1 = points[(seg + 1) % M];
+        const segLen = cum[lo + 1] - cum[lo];
+        const t = segLen > 1e-6 ? (target - cum[lo]) / segLen : 0;
+        const p0 = points[lo];
+        const p1 = points[lo + 1 < M ? lo + 1 : 0];
         out[k] = {
             x: p0.x + (p1.x - p0.x) * t,
             y: p0.y + (p1.y - p0.y) * t,
@@ -286,6 +335,248 @@ function loadImageElement(src) {
     });
 }
 
+/**
+ * Pure-JS SVG Path/Shape Parser (eliminates slow DOM getPointAtLength() calls):
+ * Supports M/L/H/V/C/S/Q/T/A/Z path commands plus polyline, polygon, line, rect, circle, ellipse.
+ */
+function flattenSVGPathD(dStr) {
+    const tokens = dStr.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g);
+    if (!tokens) return [];
+
+    const subpaths = [];
+    let curSub = [];
+    let idx = 0;
+    let cmd = "";
+    let cx = 0, cy = 0;
+    let sx = 0, sy = 0;
+    let prevCtrlX = 0, prevCtrlY = 0;
+    let prevCmd = "";
+
+    const isCmd = (t) => /^[a-zA-Z]$/.test(t);
+    const nextNum = () => parseFloat(tokens[idx++]);
+    const nextFlag = () => {
+        const tok = tokens[idx];
+        if (tok && tok.length > 1 && (tok[0] === "0" || tok[0] === "1")) {
+            // Handle compact concatenated SVG arc flags like "01"
+            const val = parseInt(tok[0], 10);
+            tokens[idx] = tok.slice(1);
+            return val;
+        }
+        idx++;
+        return parseInt(tok, 10);
+    };
+
+    const pushPt = (x, y) => {
+        if (curSub.length === 0 || Math.hypot(x - curSub[curSub.length - 1].x, y - curSub[curSub.length - 1].y) > 1e-4) {
+            curSub.push({ x, y });
+        }
+    };
+
+    const addCubic = (x0, y0, x1, y1, x2, y2, x3, y3) => {
+        const polyLen =
+            Math.hypot(x1 - x0, y1 - y0) +
+            Math.hypot(x2 - x1, y2 - y1) +
+            Math.hypot(x3 - x2, y3 - y2);
+        const steps = Math.max(4, Math.min(24, Math.ceil(polyLen / 6)));
+        for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const x = mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3;
+            const y = mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3;
+            pushPt(x, y);
+        }
+    };
+
+    const addQuad = (x0, y0, x1, y1, x2, y2) => {
+        const polyLen = Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1);
+        const steps = Math.max(4, Math.min(20, Math.ceil(polyLen / 6)));
+        for (let s = 1; s <= steps; s++) {
+            const t = s / steps;
+            const mt = 1 - t;
+            const x = mt * mt * x0 + 2 * mt * t * x1 + t * t * x2;
+            const y = mt * mt * y0 + 2 * mt * t * y1 + t * t * y2;
+            pushPt(x, y);
+        }
+    };
+
+    const addArc = (x0, y0, rxIn, ryIn, phiDeg, largeArc, sweep, x, y) => {
+        if (x0 === x && y0 === y) return;
+        let rx = Math.abs(rxIn);
+        let ry = Math.abs(ryIn);
+        if (rx < 1e-6 || ry < 1e-6) {
+            pushPt(x, y);
+            return;
+        }
+        const phi = (phiDeg * Math.PI) / 180;
+        const cosPhi = Math.cos(phi);
+        const sinPhi = Math.sin(phi);
+        const dx2 = (x0 - x) * 0.5;
+        const dy2 = (y0 - y) * 0.5;
+        const x1p = cosPhi * dx2 + sinPhi * dy2;
+        const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+        let rx2 = rx * rx;
+        let ry2 = ry * ry;
+        const x1p2 = x1p * x1p;
+        const y1p2 = y1p * y1p;
+        const lam = x1p2 / rx2 + y1p2 / ry2;
+        if (lam > 1) {
+            const s = Math.sqrt(lam);
+            rx *= s;
+            ry *= s;
+            rx2 = rx * rx;
+            ry2 = ry * ry;
+        }
+
+        const num = Math.max(0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2);
+        const den = rx2 * y1p2 + ry2 * x1p2;
+        const coef = (largeArc === sweep ? -1 : 1) * Math.sqrt(den > 1e-12 ? num / den : 0);
+        const cxp = coef * ((rx * y1p) / ry);
+        const cyp = coef * (-(ry * x1p) / rx);
+
+        const acx = cosPhi * cxp - sinPhi * cyp + (x0 + x) * 0.5;
+        const acy = sinPhi * cxp + cosPhi * cyp + (y0 + y) * 0.5;
+
+        const vecAng = (ux, uy, vx, vy) => {
+            const dot = ux * vx + uy * vy;
+            const len = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+            let a = Math.acos(Math.max(-1, Math.min(1, dot / (len || 1))));
+            if (ux * vy - uy * vx < 0) a = -a;
+            return a;
+        };
+
+        const theta1 = vecAng(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+        let dTheta = vecAng((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+        if (!sweep && dTheta > 0) dTheta -= TWO_PI;
+        if (sweep && dTheta < 0) dTheta += TWO_PI;
+
+        const steps = Math.max(4, Math.min(48, Math.ceil(Math.abs(dTheta) / 0.18)));
+        for (let s = 1; s <= steps; s++) {
+            const th = theta1 + (dTheta * s) / steps;
+            const px = rx * Math.cos(th);
+            const py = ry * Math.sin(th);
+            pushPt(acx + cosPhi * px - sinPhi * py, acy + sinPhi * px + cosPhi * py);
+        }
+    };
+
+    while (idx < tokens.length) {
+        if (isCmd(tokens[idx])) {
+            cmd = tokens[idx++];
+            if (cmd === "Z" || cmd === "z") {
+                if (curSub.length > 0) {
+                    pushPt(sx, sy);
+                    subpaths.push(curSub);
+                    curSub = [];
+                }
+                cx = sx;
+                cy = sy;
+                prevCmd = cmd;
+                continue;
+            }
+        } else {
+            // Implicit repeated command after M/m becomes L/l
+            if (cmd === "M") cmd = "L";
+            else if (cmd === "m") cmd = "l";
+        }
+
+        const rel = cmd === cmd.toLowerCase();
+        const uCmd = cmd.toUpperCase();
+
+        if (uCmd === "M") {
+            if (curSub.length > 1) subpaths.push(curSub);
+            curSub = [];
+            cx = (rel ? cx : 0) + nextNum();
+            cy = (rel ? cy : 0) + nextNum();
+            sx = cx;
+            sy = cy;
+            pushPt(cx, cy);
+        } else if (uCmd === "L") {
+            cx = (rel ? cx : 0) + nextNum();
+            cy = (rel ? cy : 0) + nextNum();
+            pushPt(cx, cy);
+        } else if (uCmd === "H") {
+            cx = (rel ? cx : 0) + nextNum();
+            pushPt(cx, cy);
+        } else if (uCmd === "V") {
+            cy = (rel ? cy : 0) + nextNum();
+            pushPt(cx, cy);
+        } else if (uCmd === "C") {
+            const x1 = (rel ? cx : 0) + nextNum();
+            const y1 = (rel ? cy : 0) + nextNum();
+            const x2 = (rel ? cx : 0) + nextNum();
+            const y2 = (rel ? cy : 0) + nextNum();
+            const x = (rel ? cx : 0) + nextNum();
+            const y = (rel ? cy : 0) + nextNum();
+            addCubic(cx, cy, x1, y1, x2, y2, x, y);
+            prevCtrlX = x2;
+            prevCtrlY = y2;
+            cx = x;
+            cy = y;
+        } else if (uCmd === "S") {
+            const x1 = (prevCmd === "C" || prevCmd === "c" || prevCmd === "S" || prevCmd === "s")
+                ? 2 * cx - prevCtrlX : cx;
+            const y1 = (prevCmd === "C" || prevCmd === "c" || prevCmd === "S" || prevCmd === "s")
+                ? 2 * cy - prevCtrlY : cy;
+            const x2 = (rel ? cx : 0) + nextNum();
+            const y2 = (rel ? cy : 0) + nextNum();
+            const x = (rel ? cx : 0) + nextNum();
+            const y = (rel ? cy : 0) + nextNum();
+            addCubic(cx, cy, x1, y1, x2, y2, x, y);
+            prevCtrlX = x2;
+            prevCtrlY = y2;
+            cx = x;
+            cy = y;
+        } else if (uCmd === "Q") {
+            const x1 = (rel ? cx : 0) + nextNum();
+            const y1 = (rel ? cy : 0) + nextNum();
+            const x = (rel ? cx : 0) + nextNum();
+            const y = (rel ? cy : 0) + nextNum();
+            addQuad(cx, cy, x1, y1, x, y);
+            prevCtrlX = x1;
+            prevCtrlY = y1;
+            cx = x;
+            cy = y;
+        } else if (uCmd === "T") {
+            const x1 = (prevCmd === "Q" || prevCmd === "q" || prevCmd === "T" || prevCmd === "t")
+                ? 2 * cx - prevCtrlX : cx;
+            const y1 = (prevCmd === "Q" || prevCmd === "q" || prevCmd === "T" || prevCmd === "t")
+                ? 2 * cy - prevCtrlY : cy;
+            const x = (rel ? cx : 0) + nextNum();
+            const y = (rel ? cy : 0) + nextNum();
+            addQuad(cx, cy, x1, y1, x, y);
+            prevCtrlX = x1;
+            prevCtrlY = y1;
+            cx = x;
+            cy = y;
+        } else if (uCmd === "A") {
+            const rx = nextNum();
+            const ry = nextNum();
+            const rot = nextNum();
+            const largeArc = nextFlag();
+            const sweep = nextFlag();
+            const x = (rel ? cx : 0) + nextNum();
+            const y = (rel ? cy : 0) + nextNum();
+            addArc(cx, cy, rx, ry, rot, largeArc, sweep, x, y);
+            cx = x;
+            cy = y;
+        } else {
+            idx++;
+        }
+        prevCmd = cmd;
+    }
+
+    if (curSub.length > 1) subpaths.push(curSub);
+    return subpaths;
+}
+
+function polylineLength(pts) {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) {
+        len += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    }
+    return len;
+}
+
 function parseSVGToSingleLoop(svgText) {
     const parser = new DOMParser();
     const doc = parser.parseFromString(svgText, "image/svg+xml");
@@ -297,36 +588,70 @@ function parseSVGToSingleLoop(svgText) {
         throw new Error("No <svg> element found.");
     }
 
-    const tempHost = document.createElement("div");
-    tempHost.style.cssText =
-        "position:fixed;left:-99999px;top:-99999px;width:0;height:0;overflow:hidden;visibility:hidden;pointer-events:none;";
-    const imported = document.importNode(svgRoot, true);
-    tempHost.appendChild(imported);
-    document.body.appendChild(tempHost);
-
-    try {
-        const candidates = Array.from(
-            imported.querySelectorAll("path, polygon, polyline, circle, ellipse, rect, line")
-        ).filter((el) => typeof el.getTotalLength === "function" && el.getTotalLength() > 0.5);
-
-        if (candidates.length === 0) {
-            throw new Error("No drawable SVG paths found.");
+    const candidates = [];
+    const addPoly = (pts) => {
+        if (pts.length >= 2) {
+            const len = polylineLength(pts);
+            if (len > 0.5) candidates.push({ pts, len });
         }
+    };
 
-        const mainPath = candidates.reduce((a, b) =>
-            a.getTotalLength() > b.getTotalLength() ? a : b
-        );
-        const totalLen = mainPath.getTotalLength();
-        const denseSamples = MAX_BUFFER_N;
-        const pts = new Array(denseSamples);
-        for (let i = 0; i < denseSamples; i++) {
-            const pt = mainPath.getPointAtLength((i / denseSamples) * totalLen);
-            pts[i] = { x: pt.x, y: pt.y };
+    svgRoot.querySelectorAll("path").forEach((el) => {
+        const d = el.getAttribute("d") || "";
+        for (const sub of flattenSVGPathD(d)) addPoly(sub);
+    });
+
+    svgRoot.querySelectorAll("polyline, polygon").forEach((el) => {
+        const nums = (el.getAttribute("points") || "").match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g);
+        if (!nums || nums.length < 4) return;
+        const pts = [];
+        for (let i = 0; i + 1 < nums.length; i += 2) {
+            pts.push({ x: parseFloat(nums[i]), y: parseFloat(nums[i + 1]) });
         }
-        return pts;
-    } finally {
-        document.body.removeChild(tempHost);
+        if (el.tagName.toLowerCase() === "polygon" && pts.length > 2) {
+            pts.push({ x: pts[0].x, y: pts[0].y });
+        }
+        addPoly(pts);
+    });
+
+    svgRoot.querySelectorAll("line").forEach((el) => {
+        addPoly([
+            { x: parseFloat(el.getAttribute("x1") || "0"), y: parseFloat(el.getAttribute("y1") || "0") },
+            { x: parseFloat(el.getAttribute("x2") || "0"), y: parseFloat(el.getAttribute("y2") || "0") },
+        ]);
+    });
+
+    svgRoot.querySelectorAll("rect").forEach((el) => {
+        const x = parseFloat(el.getAttribute("x") || "0");
+        const y = parseFloat(el.getAttribute("y") || "0");
+        const w = parseFloat(el.getAttribute("width") || "0");
+        const h = parseFloat(el.getAttribute("height") || "0");
+        if (w > 0 && h > 0) {
+            addPoly([{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }, { x, y }]);
+        }
+    });
+
+    svgRoot.querySelectorAll("circle, ellipse").forEach((el) => {
+        const cx = parseFloat(el.getAttribute("cx") || "0");
+        const cy = parseFloat(el.getAttribute("cy") || "0");
+        const rx = parseFloat(el.getAttribute("rx") || el.getAttribute("r") || "0");
+        const ry = parseFloat(el.getAttribute("ry") || el.getAttribute("r") || "0");
+        if (rx > 0 && ry > 0) {
+            const pts = [];
+            for (let i = 0; i <= 64; i++) {
+                const a = (i / 64) * TWO_PI;
+                pts.push({ x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) });
+            }
+            addPoly(pts);
+        }
+    });
+
+    if (candidates.length === 0) {
+        throw new Error("No drawable SVG paths found.");
     }
+
+    const best = candidates.reduce((a, b) => (a.len > b.len ? a : b));
+    return best.pts;
 }
 
 function updatePlaybackUI() {
@@ -397,10 +722,8 @@ function downloadSnapshot() {
     eCtx.fillRect(0, 0, width, height);
 
     if (showEpicycles) {
-        // Capture current full visualization canvas (portrait + epicycles + zoom box)
         eCtx.drawImage(drawingContext.canvas, 0, 0, width, height);
     } else if (tracePg) {
-        // Capture unobstructed portrait
         eCtx.drawImage(tracePg.elt, 0, 0, width, height);
     }
 
@@ -412,12 +735,35 @@ function downloadSnapshot() {
 
 function runSourceAtResolution(source, targetN, circleTarget = null, autoThickness = true) {
     activeSource = source;
-    const resampled = resampleClosedLoop(source.pts, targetN);
-    const points = source.type === "DRAW"
-        ? resampled
-        : normalizeLoopToLayout(resampled, source.refWidth || null, source.refHeight || null);
 
-    computeFFT(points);
+    if (source.type === "JSON") {
+        const data = source.data;
+        const { targetSpan } = getLayout();
+        precomputedColors = source.colors;
+
+        if (targetN === 16384 && data.fft16) {
+            loadPrecomputedFFT(data.fft16, targetSpan);
+        } else if (targetN === 8192 && data.fft8) {
+            loadPrecomputedFFT(data.fft8, targetSpan);
+        } else {
+            // For 32768 Ultra HD mode, compute full 16384 IFFT and resample to 32768
+            loadPrecomputedFFT(data.fft16, targetSpan);
+            recomputeTrajectoryIFFT(data.fft16.n, false);
+            const pts16 = new Array(data.fft16.n);
+            for (let i = 0; i < data.fft16.n; i++) {
+                pts16[i] = { x: tipX[i], y: tipY[i] };
+            }
+            const resampled = resampleClosedLoop(pts16, targetN);
+            computeFFT(resampled);
+        }
+    } else {
+        precomputedColors = null;
+        const resampled = resampleClosedLoop(source.pts, targetN);
+        const points = source.type === "DRAW"
+            ? resampled
+            : normalizeLoopToLayout(resampled, source.refWidth || null, source.refHeight || null);
+        computeFFT(points);
+    }
 
     const slider = document.getElementById("circlesSlider");
     slider.max = targetN;
@@ -438,9 +784,33 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
     document.getElementById("status").innerText = `${source.label} (${targetN.toLocaleString()} pts)`;
 }
 
+/**
+ * Instant startup loader: fetches precomputed portrait_data.json (< 50ms)
+ * and falls back to SVG+PNG parsing only if JSON is missing.
+ */
 async function loadPortraitSVG() {
     const statusEl = document.getElementById("status");
-    statusEl.innerText = "Loading portrait.svg & portrait_ref.png...";
+    statusEl.innerText = "Loading portrait...";
+    const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
+
+    try {
+        const jsonRes = await fetch("./portrait_data.json", { cache: "no-store" });
+        if (jsonRes.ok) {
+            const data = await jsonRes.json();
+            const colors = Uint8Array.from(data.rgb);
+            activeRef = null;
+            runSourceAtResolution(
+                { type: "JSON", data, colors, label: "Tracing portrait" },
+                targetN,
+                targetN,
+                true
+            );
+            return;
+        }
+    } catch (_) {
+        // Fall back to portrait.svg + portrait_ref.png
+    }
+
     try {
         const [svgRes, refImg] = await Promise.all([
             fetch("./portrait.svg", { cache: "no-store" }),
@@ -451,8 +821,6 @@ async function loadPortraitSVG() {
         const pts = parseSVGToSingleLoop(svgText);
 
         activeRef = refImg ? extractRefImageData(refImg) : null;
-        const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
-
         runSourceAtResolution(
             {
                 type: "LOOP",
@@ -466,7 +834,7 @@ async function loadPortraitSVG() {
             true
         );
     } catch (err) {
-        statusEl.innerText = `Could not load portrait.svg (${err.message}). Open via Live Server or upload a photo/SVG.`;
+        statusEl.innerText = `Could not load portrait (${err.message}). Open via Live Server or upload a photo/SVG.`;
     }
 }
 
@@ -748,10 +1116,11 @@ function repaintTraceToCurrentStep() {
     const tCtx = tracePg.drawingContext;
     const limit = isCompleted ? tipX.length : curIdx;
     for (let i = 1; i < limit; i++) {
-        drawPhotoSegment(tCtx, tipX[i - 1], tipY[i - 1], tipX[i], tipY[i], centerX, centerY, 1.0);
+        drawPhotoSegment(tCtx, tipX[i - 1], tipY[i - 1], tipX[i], tipY[i], centerX, centerY, 1.0, i - 1);
     }
     if (isCompleted && tipX.length > 1) {
-        drawPhotoSegment(tCtx, tipX[tipX.length - 1], tipY[tipX.length - 1], tipX[0], tipY[0], centerX, centerY, 1.0);
+        const last = tipX.length - 1;
+        drawPhotoSegment(tCtx, tipX[last], tipY[last], tipX[0], tipY[0], centerX, centerY, 1.0, last);
     }
 }
 
@@ -767,6 +1136,7 @@ function enableDrawMode() {
     mode = "DRAW";
     userDrawing = [];
     activeRef = null;
+    precomputedColors = null;
     isPaused = false;
     isCompleted = false;
     lastProgressPct = -1;
@@ -800,6 +1170,7 @@ function mouseDragged() {
 function mouseReleased() {
     if (mode === "DRAW" && userDrawing.length > 10) {
         activeRef = null;
+        precomputedColors = null;
         const targetN = parseInt(document.getElementById("resolutionSelect").value, 10) || 16384;
         runSourceAtResolution(
             { type: "DRAW", pts: [...userDrawing], label: "Tracing custom drawing" },
@@ -881,6 +1252,7 @@ function setup() {
             const svgText = await file.text();
             const pts = parseSVGToSingleLoop(svgText);
             activeRef = null;
+            precomputedColors = null;
             const targetN = parseInt(resSelect.value, 10) || 16384;
             runSourceAtResolution(
                 { type: "LOOP", pts, label: `Tracing ${file.name}` },
@@ -908,6 +1280,7 @@ function setup() {
                 try {
                     const { loop, refData } = stipplePhotoToSingleLoop(img, targetN);
                     activeRef = refData;
+                    precomputedColors = null;
                     runSourceAtResolution(
                         {
                             type: "LOOP",
@@ -966,23 +1339,33 @@ function windowResized() {
 }
 
 /**
- * Draw one shaded micro-segment with ROUND caps/joins and thickness driven by
- * the Stroke Fill / Thickness slider + local pixel darkness.
+ * Draw one shaded micro-segment using precomputedColors (from portrait_data.json)
+ * or activeRef image data (from uploaded photos / fallback PNG).
  */
-function drawPhotoSegment(ctx, x1, y1, x2, y2, originX, originY, scale) {
+function drawPhotoSegment(ctx, x1, y1, x2, y2, originX, originY, scale, stepIdx = -1) {
     let strokeStyle = "#facc15";
     let lineWidth = strokeThickness * (scale > 1 ? 1.5 : 1.0);
+    let r = -1, g = 0, b = 0;
 
-    if (activeRef) {
+    if (precomputedColors && stepIdx >= 0) {
+        const colorCount = (precomputedColors.length / 3) | 0;
+        const cIdx = Math.floor((stepIdx / fftSize) * colorCount) % colorCount;
+        const off = cIdx * 3;
+        r = precomputedColors[off];
+        g = precomputedColors[off + 1];
+        b = precomputedColors[off + 2];
+    } else if (activeRef) {
         const mx = (x1 + x2) * 0.5;
         const my = (y1 + y2) * 0.5;
         const ix = Math.max(0, Math.min(activeRef.width - 1, Math.round(mx / layoutScale + refCenterX)));
         const iy = Math.max(0, Math.min(activeRef.height - 1, Math.round(my / layoutScale + refCenterY)));
         const off = (iy * activeRef.width + ix) * 4;
-        const r = activeRef.rgba[off];
-        const g = activeRef.rgba[off + 1];
-        const b = activeRef.rgba[off + 2];
+        r = activeRef.rgba[off];
+        g = activeRef.rgba[off + 1];
+        b = activeRef.rgba[off + 2];
+    }
 
+    if (r >= 0) {
         const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
         const darkness = 1.0 - lum;
 
@@ -1111,7 +1494,6 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
     ctx.fillStyle = "#080a12";
     ctx.fillRect(boxX, boxY, boxW, boxH);
 
-    // Subtle crosshair
     ctx.strokeStyle = "rgba(51, 65, 85, 0.35)";
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -1124,7 +1506,6 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
     const originX = boxCenterX - tipCurX * ZOOM_FACTOR;
     const originY = boxCenterY - tipCurY * ZOOM_FACTOR;
 
-    // Frustum-culled photo-shaded trace segments up to curIdx inside the 6x zoom box
     const halfW = (boxW / ZOOM_FACTOR) * 0.65;
     const halfH = (boxH / ZOOM_FACTOR) * 0.65;
     const drawLimit = isCompleted ? tipX.length - 1 : curIdx;
@@ -1137,7 +1518,7 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
             (Math.abs(x0 - tipCurX) <= halfW && Math.abs(y0 - tipCurY) <= halfH) ||
             (Math.abs(x1 - tipCurX) <= halfW && Math.abs(y1 - tipCurY) <= halfH)
         ) {
-            drawPhotoSegment(ctx, x0, y0, x1, y1, originX, originY, ZOOM_FACTOR);
+            drawPhotoSegment(ctx, x0, y0, x1, y1, originX, originY, ZOOM_FACTOR, i - 1);
         }
     }
 
@@ -1195,13 +1576,12 @@ function draw() {
     const M = Math.min(sliderVal, N);
     const speed = parseInt(document.getElementById("speedSlider").value, 10) || 80;
 
-    // 1. Advance and stamp `speed` precomputed IFFT segments onto tracePg when not paused
     if (!isPaused && !isCompleted) {
         const tCtx = tracePg.drawingContext;
         for (let s = 0; s < speed; s++) {
             const nextIdx = curIdx + 1;
             if (nextIdx >= N) {
-                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[0], tipY[0], centerX, centerY, 1.0);
+                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[0], tipY[0], centerX, centerY, 1.0, curIdx);
                 if (autoPauseOnFinish) {
                     curIdx = N - 1;
                     isCompleted = true;
@@ -1215,7 +1595,7 @@ function draw() {
                     clearTraceGraphics();
                 }
             } else {
-                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[nextIdx], tipY[nextIdx], centerX, centerY, 1.0);
+                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[nextIdx], tipY[nextIdx], centerX, centerY, 1.0, curIdx);
                 curIdx = nextIdx;
             }
         }
@@ -1224,14 +1604,12 @@ function draw() {
         }
     }
 
-    // 2. Composite persistent offscreen trace buffer onto main canvas
     ctx.drawImage(tracePg.elt, 0, 0, width, height);
 
     if (!showEpicycles) {
         return;
     }
 
-    // 3. Evaluate and draw live spinning epicycles ONCE per frame at curIdx
     const evalIdx = isCompleted ? 0 : curIdx;
     const time = (evalIdx / N) * TWO_PI;
     let rx = 0;
@@ -1271,13 +1649,11 @@ function draw() {
 
     drawEpicyclesBatch(ctx, activeCount, centerX, centerY, 1.0, 0.35, 12);
 
-    // Blue tracking rectangle following the drawing tip on the main portrait
     const tw = boxW / ZOOM_FACTOR;
     const th = boxH / ZOOM_FACTOR;
     ctx.strokeStyle = "#60a5fa";
     ctx.lineWidth = 1.4;
     ctx.strokeRect(centerX + curTipX - tw / 2, centerY + curTipY - th / 2, tw, th);
 
-    // 4. Top-left 6x Picture-in-Picture Zoom Inset Box
     drawZoomInset(ctx, layout, activeCount, curTipX, curTipY);
 }
