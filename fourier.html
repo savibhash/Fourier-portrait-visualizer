@@ -24,7 +24,7 @@
       bottom: 18px;
       left: 18px;
       z-index: 10;
-      width: 390px;
+      width: 405px;
       max-width: calc(100vw - 36px);
       background: rgba(12, 15, 24, 0.9);
       padding: 14px 16px;
@@ -83,6 +83,22 @@
       background: #4d3d18;
     }
 
+    button.playback-btn {
+      background: #7c3aed;
+    }
+
+    button.playback-btn:hover {
+      background: #6d28d9;
+    }
+
+    button.playback-btn.paused {
+      background: #16a34a;
+    }
+
+    button.playback-btn.paused:hover {
+      background: #15803d;
+    }
+
     select {
       background: #1e293b;
       color: #f8fafc;
@@ -115,11 +131,45 @@
       cursor: pointer;
     }
 
-    #status {
+    .toggles-row {
+      margin-top: 9px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input[type="checkbox"] {
+      accent-color: #3b82f6;
+      cursor: pointer;
+      width: 14px;
+      height: 14px;
+    }
+
+    #status-bar {
       margin-top: 9px;
       font-size: 12px;
       color: #94a3b8;
       line-height: 1.35;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    #progressText {
+      font-weight: 700;
+      color: #60a5fa;
+      white-space: nowrap;
     }
   </style>
 </head>
@@ -131,9 +181,24 @@
       <button id="btnPhoto" class="accent" onclick="document.getElementById('photoUpload').click()">Upload Photo (JPG/PNG)</button>
       <button id="btnUpload" class="secondary" onclick="document.getElementById('svgUpload').click()">Upload SVG</button>
       <button id="btnDraw" class="secondary" onclick="enableDrawMode()">Draw With Mouse</button>
+    </div>
+    <div class="btn-group" style="margin-top: 7px;">
+      <button id="btnPause" class="playback-btn" onclick="togglePause()">Pause (Space)</button>
+      <button id="btnRestart" class="secondary" onclick="restartLoop()">Restart (R)</button>
       <button id="btnStyle" class="style-btn" onclick="toggleRenderStyle()">Style: True Photo Color</button>
+      <button id="btnDownload" class="secondary" onclick="downloadSnapshot()">Download PNG</button>
       <input id="photoUpload" type="file" accept="image/jpeg,image/png,image/webp,image/*" style="display:none" />
       <input id="svgUpload" type="file" accept=".svg,image/svg+xml" style="display:none" />
+    </div>
+    <div class="toggles-row">
+      <label class="toggle-label">
+        <input id="autoPauseToggle" type="checkbox" checked autocomplete="off" />
+        Auto-Pause on Finish
+      </label>
+      <label class="toggle-label">
+        <input id="showEpicyclesToggle" type="checkbox" checked autocomplete="off" />
+        Show Epicycles
+      </label>
     </div>
     <div class="row">
       <label for="resolutionSelect">FFT Points (N):</label>
@@ -155,7 +220,10 @@
       <label for="thicknessSlider">Stroke Fill / Thickness: <span id="thicknessValue">3.2</span>px</label>
       <input id="thicknessSlider" type="range" min="0.8" max="8.0" step="0.1" value="3.2" autocomplete="off" />
     </div>
-    <div id="status">Loading portrait.svg...</div>
+    <div id="status-bar">
+      <span id="status">Loading portrait.svg...</span>
+      <span id="progressText">0%</span>
+    </div>
   </div>
   <script src="./sketch.js"></script>
 </body>

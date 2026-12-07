@@ -26,6 +26,13 @@ let mode = "FOURIER";        // "DRAW" or "FOURIER"
 let renderStyle = "PHOTO";   // "PHOTO" or "GOLD"
 let strokeThickness = 3.2;
 
+// Playback & inspection state
+let isPaused = false;
+let isCompleted = false;
+let autoPauseOnFinish = true;
+let showEpicycles = true;
+let lastProgressPct = -1;
+
 const ZOOM_FACTOR = 6.0;
 const MAX_BUFFER_N = 32768;
 
@@ -322,6 +329,87 @@ function parseSVGToSingleLoop(svgText) {
     }
 }
 
+function updatePlaybackUI() {
+    const btn = document.getElementById("btnPause");
+    if (btn) {
+        if (isPaused) {
+            btn.innerText = isCompleted ? "Resume Loop (Space)" : "Resume (Space)";
+            btn.classList.add("paused");
+        } else {
+            btn.innerText = "Pause (Space)";
+            btn.classList.remove("paused");
+        }
+    }
+    const epToggle = document.getElementById("showEpicyclesToggle");
+    if (epToggle) {
+        epToggle.checked = showEpicycles;
+    }
+}
+
+function updateProgressUI(pct) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    if (clamped !== lastProgressPct) {
+        lastProgressPct = clamped;
+        const el = document.getElementById("progressText");
+        if (el) {
+            el.innerText = isCompleted ? "100% Complete" : `${clamped}%`;
+        }
+    }
+}
+
+function togglePause() {
+    const btn = document.getElementById("btnPause");
+    if (btn) btn.blur();
+    if (mode !== "FOURIER" || fftSize === 0) return;
+
+    if (isCompleted) {
+        restartLoop();
+        return;
+    }
+    isPaused = !isPaused;
+    updatePlaybackUI();
+}
+
+function restartLoop() {
+    const btn = document.getElementById("btnRestart");
+    if (btn) btn.blur();
+    if (mode !== "FOURIER" || fftSize === 0) return;
+
+    curIdx = 0;
+    isPaused = false;
+    isCompleted = false;
+    showEpicycles = true;
+    lastProgressPct = -1;
+    clearTraceGraphics();
+    updatePlaybackUI();
+    updateProgressUI(0);
+}
+
+function downloadSnapshot() {
+    const btn = document.getElementById("btnDownload");
+    if (btn) btn.blur();
+
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = width;
+    exportCanvas.height = height;
+    const eCtx = exportCanvas.getContext("2d");
+    eCtx.fillStyle = "#050508";
+    eCtx.fillRect(0, 0, width, height);
+
+    if (showEpicycles) {
+        // Capture current full visualization canvas (portrait + epicycles + zoom box)
+        eCtx.drawImage(drawingContext.canvas, 0, 0, width, height);
+    } else if (tracePg) {
+        // Capture unobstructed portrait
+        eCtx.drawImage(tracePg.elt, 0, 0, width, height);
+    }
+
+    const link = document.createElement("a");
+    link.download = "fourier-portrait.png";
+    link.href = exportCanvas.toDataURL("image/png");
+    link.click();
+}
+
 function runSourceAtResolution(source, targetN, circleTarget = null, autoThickness = true) {
     activeSource = source;
     const resampled = resampleClosedLoop(source.pts, targetN);
@@ -339,8 +427,14 @@ function runSourceAtResolution(source, targetN, circleTarget = null, autoThickne
 
     recomputeTrajectoryIFFT(M, autoThickness);
     curIdx = 0;
+    isPaused = false;
+    isCompleted = false;
+    showEpicycles = true;
+    lastProgressPct = -1;
     mode = "FOURIER";
     clearTraceGraphics();
+    updatePlaybackUI();
+    updateProgressUI(0);
     document.getElementById("status").innerText = `${source.label} (${targetN.toLocaleString()} pts)`;
 }
 
@@ -379,7 +473,7 @@ async function loadPortraitSVG() {
 /**
  * Pure-JS Client-Side Dense Photo Stippler (Spatial Hash Grid accelerated):
  *   1. Dense density map D(x, y) = 0.70 + 0.55 * normSobel + 0.30 * localContrast
- *   2. Importance sample N = 16384 points via CDF
+ *   2. Importance sample N points via CDF
  *   3. Spatial Hash Grid Lloyd Voronoi relaxation (8 iterations)
  *   4. Spatial Hash Grid Greedy Nearest-Neighbor + fast candidate 2-Opt TSP
  */
@@ -405,7 +499,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         gray[i] = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
     }
 
-    // Sobel gradient magnitude + local high-pass contrast detail
     const grad = new Float32Array(nPix);
     const detail = new Float32Array(nPix);
     let maxGrad = 1;
@@ -436,7 +529,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         }
     }
 
-    // Dense gap-free density map D(x, y) = 0.70 + 0.55 * normSobel + 0.30 * localContrast
     const density = new Float32Array(nPix);
     const cdf = new Float64Array(nPix);
     const gScale = 1.0 / Math.max(1, maxGrad * 0.40);
@@ -458,7 +550,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         cdf[i] = totalW;
     }
 
-    // 1. Importance-sample N initial points via CDF
     const ptsX = new Float64Array(numPoints);
     const ptsY = new Float64Array(numPoints);
     for (let p = 0; p < numPoints; p++) {
@@ -473,7 +564,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         ptsY[p] = ((lo / w) | 0) + (Math.random() - 0.5) * 0.6;
     }
 
-    // 2. Spatial Hash Grid Lloyd Relaxation (cellSize = sqrt(area / N))
     const cellSize = Math.max(3, Math.round(Math.sqrt(nPix / numPoints)));
     const gw = Math.ceil(w / cellSize);
     const gh = Math.ceil(h / cellSize);
@@ -548,7 +638,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         }
     }
 
-    // 3. Spatial Hash Grid Accelerated Greedy Nearest Neighbor
     rebuildGrid();
     const visited = new Uint8Array(numPoints);
     const tour = new Int32Array(numPoints);
@@ -609,7 +698,6 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
         curr = best;
     }
 
-    // 4. Fast Windowed 2-Opt Untangling (2 passes)
     const windowSize = 60;
     const dist = (u, v) => Math.hypot(ptsX[u] - ptsX[v], ptsY[u] - ptsY[v]);
 
@@ -653,27 +741,38 @@ function stipplePhotoToSingleLoop(imgEl, numPoints = 16384) {
     return { loop: orderedLoop, refData };
 }
 
+function repaintTraceToCurrentStep() {
+    if (mode !== "FOURIER" || tipX.length === 0) return;
+    clearTraceGraphics();
+    const { centerX, centerY } = getLayout();
+    const tCtx = tracePg.drawingContext;
+    const limit = isCompleted ? tipX.length : curIdx;
+    for (let i = 1; i < limit; i++) {
+        drawPhotoSegment(tCtx, tipX[i - 1], tipY[i - 1], tipX[i], tipY[i], centerX, centerY, 1.0);
+    }
+    if (isCompleted && tipX.length > 1) {
+        drawPhotoSegment(tCtx, tipX[tipX.length - 1], tipY[tipX.length - 1], tipX[0], tipY[0], centerX, centerY, 1.0);
+    }
+}
+
 function toggleRenderStyle() {
     renderStyle = renderStyle === "PHOTO" ? "GOLD" : "PHOTO";
     const btn = document.getElementById("btnStyle");
     btn.innerText = renderStyle === "PHOTO" ? "Style: True Photo Color" : "Style: Classic Gold Stipple";
-
-    // Repaint already-traced portion up to curIdx on persistent tracePg
-    if (mode === "FOURIER" && tipX.length > 0) {
-        clearTraceGraphics();
-        const { centerX, centerY } = getLayout();
-        const tCtx = tracePg.drawingContext;
-        for (let i = 1; i <= curIdx && i < tipX.length; i++) {
-            drawPhotoSegment(tCtx, tipX[i - 1], tipY[i - 1], tipX[i], tipY[i], centerX, centerY, 1.0);
-        }
-    }
+    if (btn) btn.blur();
+    repaintTraceToCurrentStep();
 }
 
 function enableDrawMode() {
     mode = "DRAW";
     userDrawing = [];
     activeRef = null;
+    isPaused = false;
+    isCompleted = false;
+    lastProgressPct = -1;
     clearTraceGraphics();
+    updatePlaybackUI();
+    updateProgressUI(0);
     document.getElementById("status").innerText =
         "Click and drag anywhere on the canvas to draw your own closed curve.";
 }
@@ -719,6 +818,8 @@ function setup() {
     const circlesSlider = document.getElementById("circlesSlider");
     const speedSlider = document.getElementById("speedSlider");
     const thicknessSlider = document.getElementById("thicknessSlider");
+    const autoPauseToggle = document.getElementById("autoPauseToggle");
+    const showEpicyclesToggle = document.getElementById("showEpicyclesToggle");
 
     resSelect.value = "16384";
     circlesSlider.max = 16384;
@@ -728,6 +829,17 @@ function setup() {
     document.getElementById("speedValue").innerText = "80";
     thicknessSlider.value = strokeThickness.toFixed(1);
     document.getElementById("thicknessValue").innerText = strokeThickness.toFixed(1);
+
+    autoPauseOnFinish = autoPauseToggle.checked;
+    showEpicycles = showEpicyclesToggle.checked;
+
+    autoPauseToggle.addEventListener("change", (e) => {
+        autoPauseOnFinish = e.target.checked;
+    });
+
+    showEpicyclesToggle.addEventListener("change", (e) => {
+        showEpicycles = e.target.checked;
+    });
 
     resSelect.addEventListener("change", (e) => {
         const targetN = parseInt(e.target.value, 10) || 16384;
@@ -742,7 +854,13 @@ function setup() {
         if (fftSize > 0) {
             recomputeTrajectoryIFFT(val, false);
             curIdx = 0;
+            isCompleted = false;
+            isPaused = false;
+            showEpicycles = true;
+            lastProgressPct = -1;
             clearTraceGraphics();
+            updatePlaybackUI();
+            updateProgressUI(0);
         }
     });
 
@@ -753,14 +871,7 @@ function setup() {
     thicknessSlider.addEventListener("input", (e) => {
         strokeThickness = parseFloat(e.target.value) || 3.2;
         document.getElementById("thicknessValue").innerText = strokeThickness.toFixed(1);
-        if (mode === "FOURIER" && tipX.length > 0) {
-            clearTraceGraphics();
-            const { centerX, centerY } = getLayout();
-            const tCtx = tracePg.drawingContext;
-            for (let i = 1; i <= curIdx && i < tipX.length; i++) {
-                drawPhotoSegment(tCtx, tipX[i - 1], tipY[i - 1], tipX[i], tipY[i], centerX, centerY, 1.0);
-            }
-        }
+        repaintTraceToCurrentStep();
     });
 
     document.getElementById("svgUpload").addEventListener("change", async (e) => {
@@ -823,6 +934,23 @@ function setup() {
             statusEl.innerText = "Failed to load selected image.";
         };
         img.src = url;
+    });
+
+    window.addEventListener("keydown", (e) => {
+        const active = document.activeElement;
+        const tag = active ? active.tagName : "";
+        const isTyping =
+            tag === "TEXTAREA" ||
+            (tag === "INPUT" && ["text", "search", "email", "number", "password", "url"].includes(active.type));
+        if (isTyping) return;
+
+        if (e.code === "Space" || e.key === " ") {
+            e.preventDefault();
+            togglePause();
+        } else if (e.key === "r" || e.key === "R") {
+            e.preventDefault();
+            restartLoop();
+        }
     });
 
     loadPortraitSVG();
@@ -999,7 +1127,8 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
     // Frustum-culled photo-shaded trace segments up to curIdx inside the 6x zoom box
     const halfW = (boxW / ZOOM_FACTOR) * 0.65;
     const halfH = (boxH / ZOOM_FACTOR) * 0.65;
-    for (let i = 1; i <= curIdx; i++) {
+    const drawLimit = isCompleted ? tipX.length - 1 : curIdx;
+    for (let i = 1; i <= drawLimit; i++) {
         const x0 = tipX[i - 1];
         const y0 = tipY[i - 1];
         const x1 = tipX[i];
@@ -1012,7 +1141,6 @@ function drawZoomInset(ctx, layout, segCount, tipCurX, tipCurY) {
         }
     }
 
-    // Live zoomed epicycles filtered to radius > 0.15px & intersecting inset viewport
     drawEpicyclesBatch(ctx, segCount, originX, originY, ZOOM_FACTOR, 0.15, 14, {
         x0: boxX,
         y0: boxY,
@@ -1067,26 +1195,45 @@ function draw() {
     const M = Math.min(sliderVal, N);
     const speed = parseInt(document.getElementById("speedSlider").value, 10) || 80;
 
-    // 1. Stamp `speed` precomputed IFFT segments onto the persistent tracePg buffer
-    const tCtx = tracePg.drawingContext;
-    for (let s = 0; s < speed; s++) {
-        const nextIdx = curIdx + 1;
-        if (nextIdx >= N) {
-            // Complete closing segment, then restart loop cleanly
-            drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[0], tipY[0], centerX, centerY, 1.0);
-            curIdx = 0;
-            clearTraceGraphics();
-        } else {
-            drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[nextIdx], tipY[nextIdx], centerX, centerY, 1.0);
-            curIdx = nextIdx;
+    // 1. Advance and stamp `speed` precomputed IFFT segments onto tracePg when not paused
+    if (!isPaused && !isCompleted) {
+        const tCtx = tracePg.drawingContext;
+        for (let s = 0; s < speed; s++) {
+            const nextIdx = curIdx + 1;
+            if (nextIdx >= N) {
+                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[0], tipY[0], centerX, centerY, 1.0);
+                if (autoPauseOnFinish) {
+                    curIdx = N - 1;
+                    isCompleted = true;
+                    isPaused = true;
+                    showEpicycles = false;
+                    updatePlaybackUI();
+                    updateProgressUI(100);
+                    break;
+                } else {
+                    curIdx = 0;
+                    clearTraceGraphics();
+                }
+            } else {
+                drawPhotoSegment(tCtx, tipX[curIdx], tipY[curIdx], tipX[nextIdx], tipY[nextIdx], centerX, centerY, 1.0);
+                curIdx = nextIdx;
+            }
+        }
+        if (!isCompleted) {
+            updateProgressUI(Math.floor((curIdx / N) * 100));
         }
     }
 
-    // 2. Composite persistent offscreen trace buffer directly via Canvas2D drawImage
+    // 2. Composite persistent offscreen trace buffer onto main canvas
     ctx.drawImage(tracePg.elt, 0, 0, width, height);
 
+    if (!showEpicycles) {
+        return;
+    }
+
     // 3. Evaluate and draw live spinning epicycles ONCE per frame at curIdx
-    const time = (curIdx / N) * TWO_PI;
+    const evalIdx = isCompleted ? 0 : curIdx;
+    const time = (evalIdx / N) * TWO_PI;
     let rx = 0;
     let ry = 0;
     let activeCount = 0;
@@ -1108,9 +1255,8 @@ function draw() {
         activeCount++;
     }
 
-    const curTipX = tipX[curIdx];
-    const curTipY = tipY[curIdx];
-    // Connect final high-frequency residual vector directly to exact IFFT tip
+    const curTipX = tipX[evalIdx];
+    const curTipY = tipY[evalIdx];
     if (activeCount > 0) {
         const remAmp = Math.hypot(curTipX - rx, curTipY - ry);
         if (remAmp > 0.05) {
